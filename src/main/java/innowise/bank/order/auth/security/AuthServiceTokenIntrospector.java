@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.http.MediaType;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -41,12 +42,13 @@ public class AuthServiceTokenIntrospector implements OpaqueTokenIntrospector {
     public OAuth2AuthenticatedPrincipal introspect(String token) {
         TokenStatus result;
         try {
-            result = client.get()
-                    .uri("/api/auth/validate")
-                    .headers(headers -> headers.setBearerAuth(token))
+            result = client.post()
+                    .uri("/auth/validate")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new ValidateRequest(token))
                     .retrieve()
                     .body(TokenStatus.class);
-        } catch (HttpClientErrorException.Unauthorized exception) {
+        } catch (HttpClientErrorException exception) {
             throw new BadOpaqueTokenException("Invalid access token");
         } catch (RestClientException exception) {
             throw new OAuth2AuthenticationException(
@@ -55,7 +57,7 @@ public class AuthServiceTokenIntrospector implements OpaqueTokenIntrospector {
         }
 
         if (result == null || !result.valid() || result.userId() == null
-                || result.userId() <= 0
+                || result.userId() < 0
                 || !("ADMIN".equals(result.role()) || "USER".equals(result.role()))) {
             throw new BadOpaqueTokenException("Invalid access token");
         }
@@ -69,5 +71,7 @@ public class AuthServiceTokenIntrospector implements OpaqueTokenIntrospector {
     }
 
     private record TokenStatus(boolean valid, Long userId, String role) {
+    }
+    private record ValidateRequest(String token) {
     }
 }
