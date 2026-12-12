@@ -30,7 +30,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(
                         authorize -> authorize.dispatcherTypeMatchers(DispatcherType.ERROR)
                                 .permitAll()
-                                .anyRequest().hasRole("ADMIN"))
+                                .anyRequest().authenticated())
                 .exceptionHandling(
                         exceptions -> exceptions.authenticationEntryPoint(errors)
                                 .accessDeniedHandler(errors))

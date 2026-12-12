@@ -35,11 +35,11 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 
 import java.math.BigDecimal;
 import java.util.List;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.notFound;
@@ -74,7 +74,7 @@ class OrderServiceIntegrationTest {
     private static final BasicCredentials USER_SERVICE_AUTH = new BasicCredentials("order-service", SERVICE_PASSWORD);
     private static final String BY_EMAIL_PATH = "/internal/users/by-email";
     private static final String USER_DETAILS_PATH = "/internal/users/" + USER_ID + "/details";
-    private static final String AUTH_PATH = "/api/auth/validate";
+    private static final String AUTH_PATH = "/auth/validate";
     private static final String USER_PROFILE = """
             {"id":42,"name":"Jan","surname":"Kowalski","birthDate":"1990-01-01",
              "email":"jan+orders@example.com","active":true}
@@ -102,11 +102,13 @@ class OrderServiceIntegrationTest {
         database.execute("TRUNCATE TABLE order_items, orders, items RESTART IDENTITY");
         authServer.resetAll();
         userServer.resetAll();
-        authServer.stubFor(WireMock.get(urlEqualTo(AUTH_PATH))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer " + ADMIN_TOKEN))
+        authServer.stubFor(WireMock.post(urlEqualTo(AUTH_PATH))
+                .withRequestBody(equalToJson("""
+                {"token":"%s"}
+                """.formatted(ADMIN_TOKEN)))
                 .willReturn(okJson("""
-                        {"valid":true,"userId":1,"role":"ADMIN"}
-                        """)));
+                {"valid":true,"userId":1,"role":"ADMIN"}
+                """)));
     }
 
     @Test
@@ -234,9 +236,13 @@ class OrderServiceIntegrationTest {
 
     @Test
     void shouldRejectTokenRejectedByAuthService() throws Exception {
-        authServer.stubFor(WireMock.get(urlEqualTo(AUTH_PATH))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer invalid-test-token"))
-                .willReturn(aResponse().withStatus(401)));
+        authServer.stubFor(WireMock.post(urlEqualTo(AUTH_PATH))
+                .withRequestBody(equalToJson("""
+                {"token":"invalid-test-token"}
+                """))
+                .willReturn(okJson("""
+                {"valid":false,"userId":null,"role":null}
+                """)));
 
         mvc.perform(get("/api/orders").header(HttpHeaders.AUTHORIZATION, "Bearer invalid-test-token"))
                 .andExpect(status().isUnauthorized())

@@ -1,6 +1,7 @@
 
 package innowise.bank.order.auth.security;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -21,6 +22,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
+@Slf4j
 @Component
 public class AuthServiceTokenIntrospector implements OpaqueTokenIntrospector {
 
@@ -30,6 +32,7 @@ public class AuthServiceTokenIntrospector implements OpaqueTokenIntrospector {
             @Value("${services.auth.url}") String baseUrl
     ) {
         HttpClient httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(2))
                 .build();
         JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(httpClient);
@@ -51,6 +54,7 @@ public class AuthServiceTokenIntrospector implements OpaqueTokenIntrospector {
         } catch (HttpClientErrorException exception) {
             throw new BadOpaqueTokenException("Invalid access token");
         } catch (RestClientException exception) {
+            log.warn("Auth Service call failed", exception);
             throw new OAuth2AuthenticationException(
                     new OAuth2Error("temporarily_unavailable"), exception
             );
