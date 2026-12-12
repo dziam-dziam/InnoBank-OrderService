@@ -32,11 +32,6 @@ public class SecurityErrorHandler
             HttpServletResponse response,
             AuthenticationException exception
     ) throws IOException {
-        if (exception instanceof OAuth2AuthenticationException oauth
-                && "temporarily_unavailable".equals(oauth.getError().getErrorCode())) {
-            write(response, HttpStatus.SERVICE_UNAVAILABLE, "Authentication is temporarily unavailable");
-            return;
-        }
 
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
 

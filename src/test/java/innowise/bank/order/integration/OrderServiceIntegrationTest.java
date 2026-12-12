@@ -3,6 +3,15 @@ package innowise.bank.order.integration;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.BasicCredentials;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import innowise.bank.order.model.dto.request.CreateItemDto;
 import innowise.bank.order.model.dto.request.CreateOrderDto;
 import innowise.bank.order.model.dto.request.OrderLineDto;
@@ -37,9 +46,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.notFound;
@@ -69,12 +79,15 @@ class OrderServiceIntegrationTest {
 
     private static final long USER_ID = 42L;
     private static final String EMAIL = "jan+orders@example.com";
-    private static final String ADMIN_TOKEN = "test-admin-token";
+    private static final String KEY_ID = "auth-key-1";
+    private static final RSAKey SIGNING_KEY = generateKey();
+    private static final RSAKey OTHER_KEY = generateKey();
+    private static final String ADMIN_TOKEN = token(SIGNING_KEY, "1", "ADMIN", "access");
     private static final String SERVICE_PASSWORD = "test-service-password";
     private static final BasicCredentials USER_SERVICE_AUTH = new BasicCredentials("order-service", SERVICE_PASSWORD);
     private static final String BY_EMAIL_PATH = "/internal/users/by-email";
     private static final String USER_DETAILS_PATH = "/internal/users/" + USER_ID + "/details";
-    private static final String AUTH_PATH = "/api/auth/validate";
+    private static final String JWKS_PATH = "/.well-known/jwks.json";
     private static final String USER_PROFILE = """
             {"id":42,"name":"Jan","surname":"Kowalski","birthDate":"1990-01-01",
              "email":"jan+orders@example.com","active":true}
@@ -102,11 +115,8 @@ class OrderServiceIntegrationTest {
         database.execute("TRUNCATE TABLE order_items, orders, items RESTART IDENTITY");
         authServer.resetAll();
         userServer.resetAll();
-        authServer.stubFor(WireMock.get(urlEqualTo(AUTH_PATH))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer " + ADMIN_TOKEN))
-                .willReturn(okJson("""
-                        {"valid":true,"userId":1,"role":"ADMIN"}
-                        """)));
+        authServer.stubFor(WireMock.get(urlEqualTo(JWKS_PATH))
+                .willReturn(okJson(new JWKSet(SIGNING_KEY.toPublicJWK()).toString())));
     }
 
     @Test
@@ -233,17 +243,46 @@ class OrderServiceIntegrationTest {
     }
 
     @Test
-    void shouldRejectTokenRejectedByAuthService() throws Exception {
-        authServer.stubFor(WireMock.get(urlEqualTo(AUTH_PATH))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer invalid-test-token"))
-                .willReturn(aResponse().withStatus(401)));
+    void shouldRejectTokenSignedWithUnknownKey() throws Exception {
+        String foreignToken = token(OTHER_KEY, "1", "ADMIN", "access");
 
-        mvc.perform(get("/api/orders").header(HttpHeaders.AUTHORIZATION, "Bearer invalid-test-token"))
+        mvc.perform(get("/api/orders").header(HttpHeaders.AUTHORIZATION, "Bearer " + foreignToken))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
         assertThat(userServer.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void shouldRejectRefreshTokenUsedAsAccessToken() throws Exception {
+        String refreshToken = token(SIGNING_KEY, "1", "ADMIN", "refresh");
+
+        mvc.perform(get("/api/orders").header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshToken))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldRejectMalformedToken() throws Exception {
+        mvc.perform(get("/api/orders").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldLetUserSeeOnlyOwnOrders() throws Exception {
+        stubUserProfile();
+        long orderId = createOrder(createItem()).id();
+        String userToken = token(SIGNING_KEY, String.valueOf(USER_ID), "USER", "access");
+
+        mvc.perform(get("/api/orders/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(orderId));
+        mvc.perform(get("/api/orders/{id}", orderId).header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/orders/by-user/{userId}", 7).header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/orders").header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden());
     }
 
     private void stubUserProfile() {
@@ -282,6 +321,33 @@ class OrderServiceIntegrationTest {
 
     private MockHttpServletRequestBuilder admin(MockHttpServletRequestBuilder request) {
         return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN);
+    }
+
+    private static String token(RSAKey key, String userId, String role, String type) {
+        Instant now = Instant.now();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .subject(userId)
+                .claim("role", role)
+                .claim("type", type)
+                .issueTime(Date.from(now))
+                .expirationTime(Date.from(now.plusSeconds(600)))
+                .build();
+        SignedJWT jwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
+        try {
+            jwt.sign(new RSASSASigner(key));
+        } catch (JOSEException exception) {
+            throw new IllegalStateException(exception);
+        }
+        return jwt.serialize();
+    }
+
+    private static RSAKey generateKey() {
+        try {
+            return new RSAKeyGenerator(2048).keyID(KEY_ID).generate();
+        } catch (JOSEException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)

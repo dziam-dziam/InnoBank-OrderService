@@ -22,6 +22,7 @@ import innowise.bank.order.specification.OrderSpecifications;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.prepost.PostAuthorize;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +64,8 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    @PreAuthorize("isAuthenticated()")
+    @PostAuthorize("hasRole('ADMIN') or returnObject.userId().toString() == authentication.name")
     public ResponseOrderDetailsDto getOrder(Long id) {
         OrderEntity order = orderRepository.findDetailsById(id)
                 .orElseThrow(() -> new OrderNotFoundByIdException(id));
@@ -85,6 +88,7 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    @PreAuthorize("hasRole('ADMIN') or #userId.toString() == authentication.name")
     public List<ResponseOrderDto> getOrdersByUserId(Long userId) {
         List<OrderEntity> orders = orderRepository.findAllByUserIdOrderByIdAsc(userId);
         if (orders.isEmpty()) {
