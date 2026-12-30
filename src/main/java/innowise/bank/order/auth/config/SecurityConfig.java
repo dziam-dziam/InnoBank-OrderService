@@ -30,6 +30,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(
                         authorize -> authorize.dispatcherTypeMatchers(DispatcherType.ERROR)
                                 .permitAll()
+                                .requestMatchers("/actuator/health/**").permitAll()
                                 .anyRequest().authenticated())
                 .exceptionHandling(
                         exceptions -> exceptions.authenticationEntryPoint(errors)
