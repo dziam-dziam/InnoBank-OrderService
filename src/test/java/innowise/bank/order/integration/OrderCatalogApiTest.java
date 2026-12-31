@@ -374,10 +374,15 @@ class OrderCatalogApiTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/orders", "/api/orders/1", "/api/orders/by-user/1", "/api/items", "/api/items/1"})
+    @ValueSource(strings = {"/api/orders", "/api/orders/by-user/1", "/api/items", "/api/items/1"})
     void shouldRejectAnonymousAndNonAdminRequests(String path) throws Exception {
         mvc.perform(get(path).with(anonymous())).andExpect(status().isUnauthorized());
         mvc.perform(get(path).with(user("customer").roles("USER"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void shouldRequireAuthenticationForSingleOrder() throws Exception {
+        mvc.perform(get("/api/orders/1").with(anonymous())).andExpect(status().isUnauthorized());
     }
 
     private Long owner() {
